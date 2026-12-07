@@ -1,0 +1,13 @@
+# Executáveis compilados
+engine_bin
+engine_bin.exe
+*.exe
+
+# Pastas e arquivos temporários de teste
+dados_teste/
+data-publica/
+dados-grupo/
+tmp-*/
+*-out.jsonl
+*-results.jsonl
+out*.jsonl

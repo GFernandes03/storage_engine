@@ -1,0 +1,8 @@
+{"id":1,"op":"put","key":0,"value":"chave_zero"}
+{"id":2,"op":"put","key":18446744073709551615,"value":"limite_uint64"}
+{"id":3,"op":"put","key":500,"value":""}
+{"id":4,"op":"get","key":500}
+{"id":5,"op":"put","key":0,"value":"chave_zero_atualizada"}
+{"id":6,"op":"delete","key":999999}
+{"id":7,"op":"delete","key":18446744073709551615}
+{"id":8,"op":"verify"}
