@@ -1,248 +1,203 @@
-# 💾 Persistent Storage Engine — Estrutura de Dados II
+# Persistent Storage Engine — Estrutura de Dados II (2026/2)
 
-Mecanismo de armazenamento persistente do tipo **chave-valor (`uint64` → `string` de tamanho variável)**, desenvolvido em Go como projeto da disciplina de Estrutura de Dados II.
+Mecanismo de armazenamento persistente do tipo **chave-valor** (`uint64` → valor de tamanho variável), desenvolvido em **Go** para o Trabalho Semestral *Adaptive Storage Engine Challenge*.
 
-O sistema foi projetado para operar diretamente sobre a memória secundária, permitindo armazenar e consultar conjuntos de dados maiores que a memória RAM disponível, sem exigir o carregamento integral das informações em memória.
-
-A solução utiliza uma arquitetura híbrida inspirada em *Log-Structured Storage*, combinando um arquivo de dados sequencial (*Append-Only Log*), um índice ordenado em disco e um buffer limitado em memória RAM.
+O engine guarda, recupera e remove dados em arquivos binários criados e controlados pelo próprio grupo, e continua funcional depois de ser encerrado e iniciado novamente. Ele não mantém o dataset inteiro em RAM: apenas um pequeno buffer de índice fica em memória, e todo o resto é lido do disco sob demanda.
 
 ---
 
-## 👥 Integrantes do Grupo
+## Integrantes do grupo
 
-- **GUILHERME FERNANDES DE AZEVEDO ROCHA** — Matrícula: `20230001015`
-- **WANDERSON DE SOUZA SANTIAGO** — Matrícula: `20230018738`
-
----
-
-## 🛠️ Pré-requisitos e Ambiente de Execução
-
-Para compilar e executar o projeto, são necessários:
-
-- **Sistema Operacional:** Linux ou ambiente POSIX com suporte ao `bash`.
-- **Linguagem:** Go 1.22 ou superior.
-- **Dependências externas:** nenhuma. O projeto utiliza exclusivamente a biblioteca padrão do Go, incluindo:
-  - `encoding/binary`
-  - `encoding/json`
-  - `hash/crc32`
-  - `os`
-  - `io`
-- **Validação dos resultados (opcional):** Python 3.8 ou superior, necessário para executar o script `check_results.py`.
+- **Guilherme Fernandes de Azevedo Rocha** — Matrícula: `20230001015`
+- **Wanderson de Souza Santiago** — Matrícula: `20230018738`
 
 ---
 
-## 🚀 Como Compilar e Executar
+## Linguagem e pré-requisitos
 
-O projeto disponibiliza o script `run.sh`, localizado na raiz do repositório.
+| Item | Requisito |
+|---|---|
+| Linguagem | **Go 1.22 ou superior** (desenvolvido e testado com Go 1.22+) |
+| Sistema operacional | **Linux** (ambiente de referência) com `bash` |
+| Dependências externas | Nenhuma. Apenas a biblioteca padrão do Go (`encoding/binary`, `encoding/json`, `hash/crc32`, `bufio`, `os`, `io`, `sort`) |
+| Validação dos resultados | Python 3.8+ (somente para executar `scripts/check_results.py`) |
 
-Esse script verifica a existência do binário `engine_bin`. Caso ele não exista, realiza automaticamente a compilação do mecanismo utilizando `go build` e, em seguida, executa o programa repassando os argumentos informados.
+No Windows, execute os comandos pelo **Git Bash** ou pelo **WSL**, pois o `run.sh` é um script bash.
 
-### 1. Conceder permissão de execução
+---
 
-Na primeira execução, conceda permissão ao script:
+## Estrutura do repositório
 
-```bash
-chmod +x run.sh
+```text
+.
+├── README.md                 # este arquivo
+├── run.sh                    # compila (go build) e executa o engine
+├── go.mod
+├── cmd/engine/main.go        # leitura do JSONL, despacho das operações e escrita das respostas
+├── internal/storage/
+│   ├── engine.go             # engine: Put, Get, Delete, Verify, Flush, Close
+│   └── record.go             # formato binário dos registros de dados e do índice
+├── tests/                    # testes criados pelo grupo (entrada + saída esperada)
+├── workloads/public/         # workload público fornecido pela disciplina
+├── scripts/check_results.py  # verificador (compara saída obtida x esperada)
+└── report.pdf                # relatório do trabalho
 ```
 
-### 2. Executar o mecanismo
+---
 
-O contrato padrão de execução utiliza os seguintes argumentos:
+## Como compilar e executar
+
+O `run.sh` compila o projeto automaticamente com `go build` (gerando o binário `engine_bin` na raiz) e, em seguida, executa o engine repassando os argumentos. Não é necessário compilar manualmente.
 
 ```bash
+chmod +x run.sh      # apenas na primeira vez
 ./run.sh --data-dir CAMINHO_DADOS --input CAMINHO_ENTRADA.jsonl --output CAMINHO_SAIDA.jsonl
 ```
 
-**Parâmetros:**
-
 | Parâmetro | Descrição |
 |---|---|
-| `--data-dir` | Diretório onde serão armazenados os arquivos persistentes. |
-| `--input` | Arquivo JSONL contendo as operações de entrada. |
-| `--output` | Arquivo JSONL onde serão registrados os resultados das operações. |
+| `--data-dir` | Diretório dos arquivos persistentes. É criado se não existir e **sobrevive entre execuções** quando o mesmo valor é usado. |
+| `--input` | Arquivo JSONL com as operações, processadas em ordem. |
+| `--output` | Arquivo JSONL com exatamente uma resposta por operação de entrada. |
+
+Para compilar manualmente, sem o `run.sh`: `go build -o engine_bin ./cmd/engine`.
+
+### Protocolo (JSON Lines, UTF-8)
+
+Cada linha de entrada é um objeto JSON com `id` único. A resposta repete o mesmo `id`.
+
+| Operação | Entrada | Resposta |
+|---|---|---|
+| PUT | `{"id":1,"op":"put","key":91,"value":"abc"}` | `{"id":1,"status":"ok"}` |
+| GET (existe) | `{"id":2,"op":"get","key":91}` | `{"id":2,"status":"ok","value":"abc"}` |
+| GET (não existe) | `{"id":4,"op":"get","key":7}` | `{"id":4,"status":"not_found"}` |
+| DELETE | `{"id":3,"op":"delete","key":91}` | `{"id":3,"status":"ok"}` |
+| VERIFY | `{"id":5,"op":"verify"}` | `{"id":5,"status":"ok"}` |
+
+Comportamentos relevantes:
+
+- `PUT` sobre uma chave existente **substitui** o valor; uma chave removida pode ser **reinserida**.
+- `DELETE` é idempotente: remover uma chave inexistente também responde `ok`.
+- Falhas geram resposta explícita, sem encerrar o programa e mantendo o `id` da entrada:
+  `{"id":..., "status":"error", "message":"..."}`. Isso vale para JSON inválido, operação desconhecida, campo `key` ausente e erros de E/S ou de integridade (como no `VERIFY`).
+- Linhas em branco são ignoradas. Não há limite de tamanho por linha de entrada.
+- Chaves aceitam todo o intervalo `uint64` (`0` até `18446744073709551615`) e valores podem ser vazios.
 
 ---
 
-## 🧪 Executando os Testes do Grupo
+## Validação pública
 
-O diretório `tests/` contém os arquivos de entrada e os resultados esperados para validar o funcionamento do mecanismo de armazenamento.
-
-Os testes contemplam casos de fronteira e operações importantes, como:
-
-- Chave com valor `0`.
-- Chave com valor máximo de `uint64` (`MaxUint64`).
-- Armazenamento de valores vazios (`""`).
-- Sobrescrita de valores existentes.
-- Remoção idempotente.
-- Reinserção de chaves removidas.
-- Verificação da integridade dos dados por meio da operação `VERIFY`.
-- Persistência das informações após o encerramento e a reinicialização do processo.
-
-### Etapa 1 — Inserções, atualizações e remoções
-
-Execute o primeiro conjunto de operações:
+Os dois testes públicos devem ser executados **em sequência, usando o mesmo diretório de dados**. A segunda execução é um novo processo e verifica a persistência.
 
 ```bash
-./run.sh --data-dir ./tmp-test-data --input ./tests/group-setup.jsonl --output ./tmp-setup-out.jsonl
+rm -rf ./data-publica
+
+./run.sh --data-dir ./data-publica --input workloads/public/persistence-setup.jsonl --output setup-results.jsonl
+python3 scripts/check_results.py workloads/public/persistence-setup.expected.jsonl setup-results.jsonl
+
+./run.sh --data-dir ./data-publica --input workloads/public/persistence-restart.jsonl --output restart-results.jsonl
+python3 scripts/check_results.py workloads/public/persistence-restart.expected.jsonl restart-results.jsonl
 ```
 
-Em seguida, compare os resultados obtidos com o arquivo esperado:
-
-```bash
-python3 scripts/check_results.py ./tests/group-setup.expected.jsonl ./tmp-setup-out.jsonl
-```
-
-### Etapa 2 — Reinicialização e persistência
-
-Execute o segundo conjunto de operações utilizando o mesmo diretório de dados da etapa anterior:
-
-```bash
-./run.sh --data-dir ./tmp-test-data --input ./tests/group-restart.jsonl --output ./tmp-restart-out.jsonl
-```
-
-Valide os resultados:
-
-```bash
-python3 scripts/check_results.py ./tests/group-restart.expected.jsonl ./tmp-restart-out.jsonl
-```
-
-Essa segunda etapa permite verificar se os dados permanecem disponíveis após o encerramento e a inicialização de um novo processo.
+Resultado esperado: `PASS` nos dois comandos de verificação.
 
 ---
 
-## 🏗️ Arquitetura e Formato dos Arquivos Persistentes
+## Testes do grupo
 
-Para permitir o armazenamento de grandes volumes de dados sem depender da memória RAM, o mecanismo utiliza dois arquivos binários dentro do diretório informado em `--data-dir`.
+O diretório `tests/` contém dois pares de arquivos (entrada e saída esperada), também executados em sequência sobre o mesmo diretório de dados:
 
-### 1. `data.bin` — Append-Only Log
+```bash
+rm -rf ./tmp-test-data
 
-Arquivo responsável por armazenar sequencialmente todas as operações de escrita realizadas no mecanismo, incluindo operações `PUT` e marcadores de remoção (*tombstones*) gerados por operações `DELETE`.
+./run.sh --data-dir ./tmp-test-data --input tests/group-setup.jsonl --output tmp-setup-out.jsonl
+python3 scripts/check_results.py tests/group-setup.expected.jsonl tmp-setup-out.jsonl
 
-Cada registro possui tamanho variável e segue o seguinte formato binário, utilizando a representação *Little Endian*:
+./run.sh --data-dir ./tmp-test-data --input tests/group-restart.jsonl --output tmp-restart-out.jsonl
+python3 scripts/check_results.py tests/group-restart.expected.jsonl tmp-restart-out.jsonl
+```
+
+Esses testes cobrem: chave `0`; chave máxima `uint64`; valor vazio; sobrescrita; remoção de chave existente e de chave inexistente; reinserção de chave removida; `VERIFY`; e persistência após reinicialização do processo.
+
+Além deles, o engine foi validado com cargas maiores que o buffer de índice (acima de 5.000 chaves, forçando vários *flushes*), com sobrescritas e remoções intercaladas, valores de tamanhos variados (de vazio até dezenas de KB, com acentos e caracteres especiais) e vários reinícios, comparando cada resposta com um modelo em memória. Também foram testadas corrupções propositais de `data.bin` e `index.bin`, que o `VERIFY` detecta.
+
+---
+
+## Arquitetura
+
+A solução é inspirada em *log-structured storage* e combina três componentes:
+
+1. **`data.bin` — log de dados append-only.** Todo `PUT` e todo `DELETE` é acrescentado ao final do arquivo. Nada é sobrescrito no lugar.
+2. **`index.bin` — índice ordenado em disco.** Entradas de tamanho fixo (17 bytes), ordenadas por chave, que apontam para o registro mais recente de cada chave em `data.bin`.
+3. **`memIndex` — buffer de índice em RAM.** Guarda as últimas alterações (no máximo `MaxMemEntries = 5000` chaves). Os **valores nunca ficam em RAM**; só as entradas de índice recentes.
+
+### Fluxo das operações
+
+- **PUT:** acrescenta um registro ativo ao fim de `data.bin` e registra a chave em `memIndex`. Quando `memIndex` atinge 5.000 chaves, é feito um *flush*.
+- **DELETE:** acrescenta um registro marcador de remoção (*tombstone*) ao fim de `data.bin` e registra a chave como inativa em `memIndex`.
+- **GET:** consulta primeiro `memIndex` (alterações recentes). Se a chave não está lá, faz **busca binária direta em `index.bin`** (`ReadAt`, sem carregar o índice em memória), com custo O(log N) leituras. Se a entrada está ativa, lê o valor em `data.bin` pelo offset.
+- **Flush:** ordena `memIndex` e faz um *merge* em *streaming* com `index.bin`, gravando o novo índice em `index.tmp`. Depois o `index.tmp` substitui o `index.bin` por `os.Rename`. Em conflito de chave, a versão mais recente (de `memIndex`) vence. O merge usa memória constante além do buffer.
+- **VERIFY:** executa um *flush* e então confere a integridade dos dois arquivos (detalhes abaixo).
+- **Fechamento:** ao final da execução (`Close`), o buffer é descarregado no índice e os dois arquivos recebem `fsync`.
+
+### Por que esta solução
+
+O enunciado não exige uma estrutura específica e permite começar por uma solução simples e justificada. O log append-only torna escritas sequenciais e simples (sem mover dados existentes). O índice ordenado em arquivo permite busca binária sem carregar o dataset em RAM, atendendo ao requisito de suportar dados maiores que a memória. O custo é a reescrita sequencial do índice a cada *flush*, assumido conscientemente em troca de simplicidade e de menor risco de bugs (ver limitações).
+
+---
+
+## Formato dos arquivos persistentes
+
+Todos os inteiros usam **Little Endian**. Os dois arquivos ficam dentro de `--data-dir`.
+
+### `data.bin` — registros de tamanho variável
 
 | Campo | Tamanho | Descrição |
 |---|---:|---|
-| Magic | 4 bytes | Assinatura fixa `0x53454E47` (`SENG`), utilizada para identificação do registro. |
-| Status | 1 byte | Indica se o registro está ativo (`1`) ou removido (`0`). |
-| Key | 8 bytes | Chave inteira sem sinal (`uint64`). |
-| ValLen | 4 bytes | Comprimento do valor em bytes (`uint32`). |
-| Value | N bytes | Conteúdo do valor em UTF-8, com tamanho variável. |
-| CRC32 | 4 bytes | Checksum IEEE calculado sobre o cabeçalho e o valor, utilizado na verificação de integridade. |
+| Magic | 4 bytes | Assinatura fixa `0x53454E47` (`"SENG"`) |
+| Status | 1 byte | `1` = registro ativo (PUT); `0` = remoção (tombstone) |
+| Key | 8 bytes | Chave `uint64` |
+| ValLen | 4 bytes | Tamanho do valor em bytes (`uint32`) |
+| Value | `ValLen` bytes | Valor em UTF-8 (vazio em tombstones) |
+| CRC32 | 4 bytes | CRC32 (IEEE) calculado sobre Magic, Status, Key, ValLen e Value |
 
-O formato *Append-Only* permite que novas operações sejam adicionadas ao final do arquivo, preservando os registros anteriores.
-
-### 2. `index.bin` — Índice Ordenado em Disco
-
-Arquivo responsável por armazenar o índice das chaves e suas respectivas posições dentro de `data.bin`.
-
-As entradas possuem tamanho fixo de **17 bytes** e são organizadas em ordem crescente de chave.
+### `index.bin` — entradas de tamanho fixo, ordenadas por chave
 
 | Campo | Tamanho | Descrição |
 |---|---:|---|
-| Key | 8 bytes | Chave do registro (`uint64`). |
-| Offset | 8 bytes | Posição do registro correspondente dentro de `data.bin` (`int64`). |
-| Active | 1 byte | Indica se a chave está ativa (`1`) ou removida (`0`). |
+| Key | 8 bytes | Chave `uint64` (estritamente crescente no arquivo) |
+| Offset | 8 bytes | Posição do registro mais recente da chave em `data.bin` (`int64`) |
+| Active | 1 byte | `1` = chave ativa; `0` = chave removida |
 
-A organização ordenada permite realizar buscas binárias diretamente no arquivo, sem precisar carregar todo o índice na memória RAM.
-
----
-
-## ⚙️ Gerenciamento de Memória e Operações
-
-### Buffer em Memória (`memIndex`)
-
-As operações de escrita mais recentes são inicialmente armazenadas em um buffer em memória RAM, identificado como `memIndex`.
-
-Esse buffer possui um limite de **5.000 chaves (`MaxMemEntries = 5000`)**.
-
-Quando o limite é atingido, ou durante operações de encerramento e verificação (`VERIFY`), o mecanismo realiza a sincronização das informações com o índice persistente.
-
-### Merge em Streaming
-
-Durante o processo de sincronização (*flush*), o buffer é ordenado e combinado sequencialmente com o conteúdo existente em `index.bin`.
-
-O novo índice é gravado em um arquivo temporário chamado `index.tmp`. Após a conclusão da gravação, o arquivo temporário substitui o índice anterior por meio de `os.Rename`.
-
-Essa estratégia permite atualizar o índice sem precisar carregar todo o seu conteúdo simultaneamente na memória RAM.
-
-### Operação de Leitura (`GET`)
-
-As consultas seguem duas etapas:
-
-1. Primeiro, o mecanismo verifica o buffer `memIndex`, onde as buscas possuem complexidade média de **O(1)**.
-2. Caso a chave não seja encontrada no buffer, é realizada uma busca binária diretamente em `index.bin`, utilizando operações de leitura em posições específicas do arquivo (`ReadAt`).
-
-Dessa forma, a busca no índice persistente apresenta complexidade de **O(log N)** em número de acessos ao disco, mantendo o consumo adicional de memória constante (**O(1)**).
+O arquivo temporário `index.tmp` existe apenas durante um *flush*.
 
 ---
 
-## ⚠️ Limitações Conhecidas
+## Persistência e integridade
 
-Apesar de atender aos objetivos propostos, a implementação possui algumas limitações:
-
-### 1. Ausência de Compactação (*Garbage Collection*)
-
-Como o arquivo `data.bin` utiliza o modelo *Append-Only*, registros antigos de chaves sobrescritas e registros removidos continuam ocupando espaço em disco.
-
-Não existe, nesta versão, um mecanismo de compactação para eliminar registros que não são mais necessários.
-
-### 2. Custo de Atualização do Índice
-
-A cada operação de *flush*, o arquivo `index.bin` é reescrito sequencialmente por meio do processo de *merge*.
-
-Essa abordagem apresenta custo de **O(N)** em operações de escrita no disco, priorizando a simplicidade da implementação e o baixo consumo de memória em vez de otimizar cargas intensivas de escrita aleatória.
-
-### 3. Ausência de Recuperação Completa após Falhas Abruptas (*Crash Recovery*)
-
-Nesta versão, não existe um mecanismo dedicado de *Write-Ahead Logging* (WAL) para reconstruir automaticamente o índice a partir de `data.bin` após uma falha abrupta durante uma operação de escrita.
-
-Portanto, não há garantia de recuperação automática da consistência do índice em todas as situações de interrupção inesperada.
+- Dados inseridos ou atualizados permanecem disponíveis após o encerramento normal e a reinicialização, pois `data.bin` é gravado a cada operação e o índice é persistido no `Close` (com `fsync`) e nos *flushes*.
+- A troca do índice é feita por `index.tmp` + `os.Rename`, evitando deixar um `index.bin` gravado pela metade em caso de falha durante a escrita do arquivo temporário.
+- O **`VERIFY`** valida:
+  1. cada registro de `data.bin`: *magic*, tamanho (sem truncamento) e **CRC32**;
+  2. o tamanho de `index.bin` (múltiplo de 17 bytes) e se ele não está vazio quando `data.bin` tem registros;
+  3. a **ordenação estrita** das chaves do índice (sem duplicatas);
+  4. a **consistência de cada entrada do índice com `data.bin`**: offset dentro do arquivo, *magic* válido, mesma chave e mesmo estado (ativo/removido) do registro apontado.
+- Erros de E/S ou de integridade são devolvidos como resposta `status: "error"` com mensagem clara, sem encerramento silencioso. Se ocorrer um erro fatal (por exemplo, falha ao ler o input), o engine ainda fecha os arquivos e grava as respostas já produzidas antes de sair com código diferente de zero.
 
 ---
 
-## 📦 Checklist Final para Entrega
+## Limitações conhecidas
 
-Antes de gerar o arquivo `.zip`, certifique-se de que os testes do grupo foram executados e validados e que o documento `report.pdf` foi gerado conforme as orientações do trabalho, com extensão de 2 a 4 páginas.
-
-A raiz da pasta `storage-engine` deve conter os seguintes itens:
-
-```text
-storage-engine/
-├── cmd/
-├── internal/
-├── tests/
-│   ├── group-setup.jsonl
-│   ├── group-setup.expected.jsonl
-│   ├── group-restart.jsonl
-│   └── group-restart.expected.jsonl
-├── go.mod
-├── README.md
-├── run.sh
-└── report.pdf
-```
-
-Antes de compactar, remova arquivos temporários, binários e resultados gerados durante os testes, como:
-
-- `engine_bin.exe`
-- `check_results.py`
-- `persistence-*.jsonl`
-- `*-results.jsonl`
-- `out*.jsonl`
-- `dados_teste`
-- `data-publica`
-
-O arquivo final deve seguir o padrão de nomenclatura solicitado para a entrega:
-
-```text
-ED2_2026_2_grupo-XX.zip
-```
-
-Substitua `XX` pelo número correspondente ao grupo.
+1. **Sem compactação (garbage collection).** `data.bin` só cresce: valores sobrescritos e removidos continuam ocupando espaço.
+2. **Custo do flush.** A cada *flush* o `index.bin` é reescrito por inteiro, com custo O(N) de escrita sequencial no disco. É adequado aos datasets pequenos do trabalho, mas não escalaria bem para cargas de escrita muito intensas sobre índices enormes.
+3. **Sem recuperação após falha abrupta (crash recovery).** Conforme o enunciado, não é requisito. Se o processo for morto no meio de uma execução, as últimas entradas ainda não descarregadas no índice podem não aparecer nele, e o engine não reconstrói o índice a partir de `data.bin`. O `VERIFY` detecta o caso de índice vazio, mas não reconstrói.
+4. **Cobertura do `VERIFY`.** Ele confere o índice contra o log, mas não detecta uma chave presente em `data.bin` que simplesmente não consta em um índice não vazio (isso exigiria uma busca no índice por registro).
+5. **Leitura sem conferir CRC.** O `GET` lê o valor pelo offset sem recalcular o CRC; a verificação de checksum é feita pelo `VERIFY`.
+6. **Valores como texto.** O protocolo JSON usa strings UTF-8; valores binários arbitrários não são suportados.
+7. **Processo único.** Não há controle de concorrência entre processos usando o mesmo `--data-dir` ao mesmo tempo.
 
 ---
 
-## 📚 Objetivo Acadêmico
+## Relatório e uso de ferramentas de IA
 
-O projeto foi desenvolvido como atividade prática da disciplina de **Estrutura de Dados II**, com o objetivo de aplicar conceitos de armazenamento persistente, organização de dados em disco, indexação, busca binária, manipulação de arquivos binários e gerenciamento eficiente de memória.
-
-A implementação busca demonstrar como estruturar um mecanismo de armazenamento chave-valor capaz de trabalhar com conjuntos de dados maiores que a memória RAM disponível, utilizando técnicas de acesso direto ao disco e sincronização de índices.
+O arquivo `report.pdf` contém arquitetura, formato dos arquivos, persistência, limitações, resultados de dois workloads, a contribuição de cada integrante e a nota sobre o uso de ferramentas de IA generativa.
