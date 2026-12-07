@@ -139,7 +139,8 @@ func (e *Engine) Delete(key uint64) error {
 	return nil
 }
 
-// Verify valida a integridade estrutural e os checksums de data.bin e index.bin.
+// Verify valida a integridade estrutural e os checksums de data.bin e index.bin,
+// a ordenação do índice e a consistência de cada entrada do índice com data.bin.
 func (e *Engine) Verify() error {
 	if err := e.Flush(); err != nil {
 		return err
@@ -196,13 +197,46 @@ func (e *Engine) Verify() error {
 		pos += totalRecordLen
 	}
 
-	// 2. Verifica tamanho e ordenação de index.bin
+	// 2. Verifica tamanho de index.bin
 	idxInfo, err := e.indexFile.Stat()
 	if err != nil {
 		return err
 	}
 	if idxInfo.Size()%IndexEntryLen != 0 {
 		return fmt.Errorf("index.bin corrompido: tamanho %d não é múltiplo de %d", idxInfo.Size(), IndexEntryLen)
+	}
+	if idxInfo.Size() == 0 && fileSize > 0 {
+		return fmt.Errorf("index.bin vazio, mas data.bin possui registros")
+	}
+
+	// 3. Verifica ordenação do índice e consistência de cada entrada com data.bin
+	numEntries := idxInfo.Size() / IndexEntryLen
+	idxReader := bufio.NewReader(io.NewSectionReader(e.indexFile, 0, idxInfo.Size()))
+	entryBuf := make([]byte, IndexEntryLen)
+	var prevKey uint64
+
+	for n := int64(0); n < numEntries; n++ {
+		if _, err := io.ReadFull(idxReader, entryBuf); err != nil {
+			return fmt.Errorf("falha ao ler index.bin na entrada %d: %w", n, err)
+		}
+		ent := DecodeIndexEntry(entryBuf)
+
+		if n > 0 && ent.Key <= prevKey {
+			return fmt.Errorf("index.bin fora de ordem ou com chave duplicada na entrada %d (chave %d)", n, ent.Key)
+		}
+		prevKey = ent.Key
+
+		if ent.Offset < 0 || ent.Offset+DataHeaderLen > fileSize {
+			return fmt.Errorf("index.bin: offset %d inválido para a chave %d", ent.Offset, ent.Key)
+		}
+		if _, err := e.dataFile.ReadAt(headerBuf, ent.Offset); err != nil {
+			return fmt.Errorf("index.bin: falha ao ler data.bin no offset %d: %w", ent.Offset, err)
+		}
+		if binary.LittleEndian.Uint32(headerBuf[0:4]) != MagicBytes ||
+			binary.LittleEndian.Uint64(headerBuf[5:13]) != ent.Key ||
+			(headerBuf[4] == 1) != ent.Active {
+			return fmt.Errorf("index.bin inconsistente com data.bin para a chave %d (offset %d)", ent.Key, ent.Offset)
+		}
 	}
 
 	return nil
@@ -369,13 +403,16 @@ func (e *Engine) Flush() error {
 	tmpFile.Close()
 	e.indexFile.Close()
 
-	if err := os.Rename(tmpPath, e.indexPath); err != nil {
-		return err
-	}
+	renameErr := os.Rename(tmpPath, e.indexPath)
 
-	e.indexFile, err = os.OpenFile(e.indexPath, os.O_CREATE|os.O_RDWR, 0644)
+	// Reabre o índice mesmo se o rename falhou, para o engine não ficar com handle fechado.
+	f, err := os.OpenFile(e.indexPath, os.O_CREATE|os.O_RDWR, 0644)
 	if err != nil {
 		return err
+	}
+	e.indexFile = f
+	if renameErr != nil {
+		return renameErr
 	}
 
 	e.memIndex = make(map[uint64]IndexEntry)
