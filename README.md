@@ -18,11 +18,11 @@ O engine guarda, recupera e remove dados em arquivos binários criados e control
 | Item | Requisito |
 |---|---|
 | Linguagem | **Go 1.22 ou superior** (desenvolvido e testado com Go 1.22+) |
-| Sistema operacional | **Linux** (ambiente de referência) com `bash` |
+| Sistema operacional | **Windows 10** (ambiente de referência) com `powershell` |
 | Dependências externas | Nenhuma. Apenas a biblioteca padrão do Go (`encoding/binary`, `encoding/json`, `hash/crc32`, `bufio`, `os`, `io`, `sort`) |
 | Validação dos resultados | Python 3.8+ (somente para executar `scripts/check_results.py`) |
 
-No Windows, execute os comandos pelo **Git Bash** ou pelo **WSL**, pois o `run.sh` é um script bash.
+Executamos os comandos pelo **Git Bash** ou pelo **WSL**, pois o `run.sh` é um script bash.
 
 ---
 
